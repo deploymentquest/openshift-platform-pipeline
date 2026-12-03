@@ -1,0 +1,4 @@
+windows_baseline_disabled_services:
+  - RemoteRegistry
+  - XblGameSave
+windows_baseline_timezone: UTC

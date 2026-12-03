@@ -1,0 +1,79 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-image
+  labels: {pipeline.stage: container-lane}
+spec:
+  description: |
+    APP / CONTAINER LANE. Runs an OpenShift Builds (Shipwright) BuildRun for the exact commit,
+    using S2I (DEFAULT) or Buildah, pushes to Quay, and emits IMAGE_URL / IMAGE_DIGEST.
+    Tekton Chains sees those two results and automatically SIGNS the image and stores
+    an in-toto/SLSA provenance ATTESTATION next to it in Quay.
+  params:
+    - {name: CLI_IMAGE, type: string, default: "registry.redhat.io/openshift4/ose-cli:latest"}
+    - {name: GIT_URL, type: string}
+    - {name: GIT_REVISION, type: string}
+    - {name: GIT_CLONE_SECRET, type: string, default: "", description: "Secret for private repos (optional)"}
+    - {name: CONTEXT_DIR, type: string, default: "."}
+    - {name: IMAGE, type: string, description: "quay.example.com/org/app (no tag)"}
+    - {name: TAG, type: string}
+    - {name: PUSH_SECRET, type: string, default: "quay-push"}
+    - {name: STRATEGY, type: string, default: "source-to-image", description: "source-to-image (default) | buildah"}
+    - {name: BUILDER_IMAGE, type: string, default: "registry.access.redhat.com/ubi9/python-311:latest", description: "S2I builder image"}
+    - {name: DOCKERFILE, type: string, default: "Containerfile", description: "Buildah only"}
+    - {name: TIMEOUT, type: string, default: "30m"}
+  results:
+    - {name: IMAGE_URL, description: "Image reference (Chains type hint)"}
+    - {name: IMAGE_DIGEST, description: "sha256 digest (Chains type hint)"}
+  steps:
+    - name: buildrun
+      image: $(params.CLI_IMAGE)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        NAME="build-$(echo "$(params.GIT_REVISION)" | cut -c1-8)-$RANDOM"
+        if [ "$(params.STRATEGY)" = "buildah" ]; then
+          P_NAME=dockerfile;    P_VALUE="$(params.DOCKERFILE)"
+        else
+          P_NAME=builder-image; P_VALUE="$(params.BUILDER_IMAGE)"
+        fi
+        CLONE=""
+        [ -n "$(params.GIT_CLONE_SECRET)" ] && CLONE="          cloneSecret: $(params.GIT_CLONE_SECRET)"
+        cat > /tmp/buildrun.yaml <<YAML
+        apiVersion: shipwright.io/v1beta1
+        kind: BuildRun
+        metadata:
+          name: ${NAME}
+          labels:
+            app.kubernetes.io/managed-by: tekton
+        spec:
+          build:
+            spec:
+              source:
+                type: Git
+                git:
+                  url: $(params.GIT_URL)
+                  revision: $(params.GIT_REVISION)
+        ${CLONE}
+                contextDir: $(params.CONTEXT_DIR)
+              strategy:
+                name: $(params.STRATEGY)
+                kind: ClusterBuildStrategy
+              paramValues:
+                - name: ${P_NAME}
+                  value: ${P_VALUE}
+              output:
+                image: $(params.IMAGE):$(params.TAG)
+                pushSecret: $(params.PUSH_SECRET)
+              timeout: $(params.TIMEOUT)
+        YAML
+        cat /tmp/buildrun.yaml
+        oc create -f /tmp/buildrun.yaml
+        echo "Waiting for BuildRun ${NAME}..."
+        oc wait "buildrun/${NAME}" --for=condition=Succeeded --timeout=$(params.TIMEOUT) || {
+          oc get "buildrun/${NAME}" -o jsonpath='{.status.conditions[0].message}'; echo; exit 1; }
+        DIGEST=$(oc get "buildrun/${NAME}" -o jsonpath='{.status.output.digest}')
+        [ -n "$DIGEST" ] || { echo "No digest on BuildRun"; exit 1; }
+        echo -n "$(params.IMAGE)" > $(results.IMAGE_URL.path)
+        echo -n "$DIGEST" > $(results.IMAGE_DIGEST.path)
+        echo "Built $(params.IMAGE)@${DIGEST}"

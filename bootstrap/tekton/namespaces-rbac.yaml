@@ -1,0 +1,65 @@
+# Namespaces for CI. Shared pipelines/tasks live in platform-ci and are resolved
+# with the Tekton *cluster resolver* from each team's CI namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-ci
+  labels:
+    argocd.argoproj.io/managed-by: openshift-gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a-ci     # one CI namespace per team / repo group
+  labels:
+    argocd.argoproj.io/managed-by: openshift-gitops
+---
+# The 'pipeline' ServiceAccount is created by OpenShift Pipelines in every namespace.
+# It needs to create Shipwright BuildRuns in its own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shipwright-buildrun-creator
+  namespace: team-a-ci
+rules:
+  - apiGroups: ["shipwright.io"]
+    resources: ["builds", "buildruns"]
+    verbs: ["get", "list", "watch", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-shipwright
+  namespace: team-a-ci
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: team-a-ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: shipwright-buildrun-creator
+---
+# Allow every authenticated SA to resolve shared Tasks/Pipelines from platform-ci
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-ci-reader
+rules:
+  - apiGroups: ["tekton.dev"]
+    resources: ["tasks", "pipelines"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-ci-reader
+  namespace: platform-ci
+subjects:
+  - kind: Group
+    name: system:serviceaccounts
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: platform-ci-reader

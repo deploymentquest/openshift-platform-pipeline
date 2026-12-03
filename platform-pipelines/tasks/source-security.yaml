@@ -1,0 +1,72 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: source-security
+  labels: {pipeline.stage: security}
+spec:
+  description: |
+    SAST (semgrep), dependency scan (trivy fs), secret scan (gitleaks), IaC security (checkov),
+    license policy (trivy license). Each step WRITES A REPORT and does not fail by itself:
+    the Quality / Policy Gate decides pass/fail from the reports using policy/gate.rego.
+    Exception: any detected secret fails immediately.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+  workspaces:
+    - name: source
+  steps:
+    - name: secret-scan
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -uo pipefail
+        mkdir -p .reports
+        gitleaks detect --source . --redact --report-format json --report-path .reports/gitleaks.json
+        rc=$?
+        n=$(jq 'length' .reports/gitleaks.json 2>/dev/null || echo 0)
+        jq -n --argjson n "$n" '{tool:"gitleaks",category:"secrets",findings:{critical:$n}}' > .reports/secrets.summary.json
+        if [ "$rc" -ne 0 ] && [ "$n" -gt 0 ]; then echo "SECRETS FOUND ($n). Rotate them, then remove from history."; exit 1; fi
+        exit 0
+    - name: sast
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -uo pipefail
+        semgrep scan --config p/default --json --output .reports/semgrep.json --metrics=off --quiet || true
+        jq '{tool:"semgrep",category:"sast",findings:{
+              critical:([.results[]?|select(.extra.severity=="ERROR")]|length),
+              high:0,
+              medium:([.results[]?|select(.extra.severity=="WARNING")]|length)}}' \
+          .reports/semgrep.json > .reports/sast.summary.json
+    - name: dependency-and-license
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -uo pipefail
+        trivy fs --quiet --scanners vuln,license --format json --output .reports/trivy-fs.json . || true
+        jq '{tool:"trivy",category:"dependencies",findings:{
+              critical:([.Results[]?.Vulnerabilities[]?|select(.Severity=="CRITICAL")]|length),
+              high:([.Results[]?.Vulnerabilities[]?|select(.Severity=="HIGH")]|length),
+              medium:([.Results[]?.Vulnerabilities[]?|select(.Severity=="MEDIUM")]|length)}}' \
+          .reports/trivy-fs.json > .reports/dependencies.summary.json
+        jq '{tool:"trivy",category:"license",
+             forbidden:([.Results[]?.Licenses[]?|select(.Severity=="CRITICAL" or .Severity=="HIGH")|.Name]|unique)}' \
+          .reports/trivy-fs.json > .reports/license.summary.json
+    - name: iac-security
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -uo pipefail
+        checkov -d . --quiet --compact -o json --soft-fail > .reports/checkov.json 2>/dev/null || true
+        # checkov returns an object (one framework) or a list (several)
+        jq '(if type=="array" then . else [.] end) as $r |
+            {tool:"checkov",category:"iac",findings:{
+               critical:0,
+               high:([$r[]?.results.failed_checks[]?|select((.severity//"")=="HIGH" or (.severity//"")=="CRITICAL")]|length),
+               medium:([$r[]?.summary.failed // 0]|add // 0)}}' \
+          .reports/checkov.json > .reports/iac.summary.json || \
+          echo '{"tool":"checkov","category":"iac","findings":{"critical":0,"high":0,"medium":0}}' > .reports/iac.summary.json
+        echo "Security reports:"; ls -1 .reports/*.summary.json

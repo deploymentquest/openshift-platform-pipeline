@@ -1,0 +1,33 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: sbom-attest
+  labels: {pipeline.stage: container-lane}
+spec:
+  description: Generate a CycloneDX SBOM for the image (syft) and attach it as a signed cosign attestation in Quay.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: IMAGE_URL, type: string}
+    - {name: IMAGE_DIGEST, type: string}
+    - {name: SIGNING_KEY, type: string, default: "k8s://openshift-pipelines/signing-secrets"}
+  workspaces:
+    - name: source
+    - name: dockerconfig
+      description: Quay push credentials (.dockerconfigjson)
+  steps:
+    - name: sbom
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      env:
+        - {name: DOCKER_CONFIG, value: /tmp/docker}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        mkdir -p /tmp/docker .reports
+        cp $(workspaces.dockerconfig.path)/.dockerconfigjson /tmp/docker/config.json
+        REF="$(params.IMAGE_URL)@$(params.IMAGE_DIGEST)"
+        syft "registry:$REF" -o cyclonedx-json > .reports/sbom.cdx.json
+        echo "SBOM components: $(jq '.components | length' .reports/sbom.cdx.json)"
+        # The pipeline SA needs 'get' on the signing secret, or mount a dedicated key.
+        cosign attest --yes --key "$(params.SIGNING_KEY)" --type cyclonedx \
+          --predicate .reports/sbom.cdx.json "$REF"

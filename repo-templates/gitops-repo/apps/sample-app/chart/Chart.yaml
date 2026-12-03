@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sample-app
+description: Sample app deployed by Argo CD; image digest set by the app-ci pipeline
+type: application
+version: 0.1.0

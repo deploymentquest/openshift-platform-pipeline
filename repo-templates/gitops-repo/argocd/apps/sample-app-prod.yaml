@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sample-app-prod
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/YOUR_ORG/gitops.git
+    targetRevision: main
+    path: apps/sample-app/chart
+    helm:
+      valueFiles:
+        - ../envs/prod/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sample-app-prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}  # prod changes arrive only via reviewed PRs
+    syncOptions: [CreateNamespace=false]

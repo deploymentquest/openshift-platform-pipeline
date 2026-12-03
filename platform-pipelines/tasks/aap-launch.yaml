@@ -1,0 +1,46 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: aap-launch
+  labels: {pipeline.stage: configuration}
+spec:
+  description: |
+    ANSIBLE AUTOMATION PLATFORM: launch a job template (guest OS config, then compliance checks)
+    and wait for it. Used after Terraform (external/AWS VMs). For VMs on OpenShift the same API
+    call is made by an Argo CD PostSync hook (see gitops-repo/vms/hooks).
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: AAP_URL, type: string, default: "https://aap.example.com"}
+    - {name: API_PREFIX, type: string, default: "/api/controller/v2", description: "AAP 2.5+: /api/controller/v2 ; AAP 2.4: /api/v2"}
+    - {name: JOB_TEMPLATE_ID, type: string}
+    - {name: LIMIT, type: string, default: ""}
+    - {name: EXTRA_VARS, type: string, default: "{}"}
+    - {name: AAP_SECRET, type: string, default: "aap-token"}
+    - {name: TIMEOUT_MIN, type: string, default: "60"}
+  steps:
+    - name: launch-and-wait
+      image: $(params.CI_IMAGE)
+      env:
+        - name: AAP_TOKEN
+          valueFrom: {secretKeyRef: {name: $(params.AAP_SECRET), key: token}}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        API="$(params.AAP_URL)$(params.API_PREFIX)"
+        BODY=$(jq -n --arg limit "$(params.LIMIT)" --argjson ev '$(params.EXTRA_VARS)' \
+               '{extra_vars: $ev} + (if $limit == "" then {} else {limit: $limit} end)')
+        JOB=$(curl -fsS -X POST -H "Authorization: Bearer $AAP_TOKEN" -H "Content-Type: application/json" \
+              -d "$BODY" "$API/job_templates/$(params.JOB_TEMPLATE_ID)/launch/" | jq -r '.job')
+        echo "Launched AAP job $JOB"
+        end=$(( $(date +%s) + $(params.TIMEOUT_MIN) * 60 ))
+        while [ "$(date +%s)" -lt "$end" ]; do
+          STATUS=$(curl -fsS -H "Authorization: Bearer $AAP_TOKEN" "$API/jobs/$JOB/" | jq -r '.status')
+          case "$STATUS" in
+            successful) echo "AAP job $JOB successful"; exit 0;;
+            failed|error|canceled)
+              curl -fsS -H "Authorization: Bearer $AAP_TOKEN" "$API/jobs/$JOB/stdout/?format=txt" | tail -100
+              echo "AAP job $JOB $STATUS"; exit 1;;
+            *) echo "AAP job $JOB: $STATUS"; sleep 15;;
+          esac
+        done
+        echo "Timed out waiting for AAP job $JOB"; exit 1

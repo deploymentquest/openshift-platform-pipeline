@@ -1,0 +1,34 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: terraform-apply
+  labels: {pipeline.stage: infrastructure-lane}
+spec:
+  description: Applies the saved, policy-checked, approved tfplan. Emits outputs for AAP (e.g. new VM hostnames).
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: TF_DIR, type: string, default: "terraform"}
+    - {name: ENVIRONMENT, type: string, default: "dev"}
+    - {name: AWS_SECRET, type: string, default: "aws-terraform"}
+  results:
+    - {name: AAP_LIMIT, description: "Comma-separated hosts to configure (from output aap_hosts)"}
+  workspaces:
+    - name: source
+  steps:
+    - name: apply
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.TF_DIR)
+      env:
+        - {name: TF_IN_AUTOMATION, value: "true"}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: $(params.AWS_SECRET), key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: $(params.AWS_SECRET), key: AWS_SECRET_ACCESS_KEY}}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        terraform init -input=false -backend-config="envs/$(params.ENVIRONMENT).backend.hcl" >/dev/null
+        terraform apply -input=false -lock-timeout=5m tfplan
+        terraform output -json > ../.reports-tf-outputs.json || true
+        terraform output -json aap_hosts 2>/dev/null | jq -r 'join(",")' | tr -d '\n' > $(results.AAP_LIMIT.path) || echo -n "" > $(results.AAP_LIMIT.path)
+        echo "AWS RESOURCE COMPLETE"

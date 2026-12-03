@@ -1,0 +1,10 @@
+# AAP inventory source: VMs on OpenShift Virtualization, grouped by OS label.
+plugin: kubevirt.core.kubevirt
+namespaces:
+  - vms-dev
+  - vms-prod
+label_selector: app.kubernetes.io/managed-by=argocd
+create_groups: true
+keyed_groups:
+  - key: labels['os']
+    prefix: os

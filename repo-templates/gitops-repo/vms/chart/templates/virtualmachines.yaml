@@ -1,0 +1,99 @@
+{{- range .Values.vms }}
+{{- $src := index $.Values.bootSources .bootSource }}
+---
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: {{ .name }}
+  labels:
+    owner: {{ $.Values.owner | quote }}
+    os: {{ .os }}
+    app.kubernetes.io/managed-by: argocd
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    - metadata:
+        name: {{ .name }}-root
+      spec:
+        source:
+          registry:
+            # Approved boot source, pinned by digest
+            url: "docker://{{ $src.repository }}@{{ $src.digest }}"
+        storage:
+          resources:
+            requests:
+              storage: {{ .diskSize }}
+          {{- with $.Values.storageClass }}
+          storageClassName: {{ . }}
+          {{- end }}
+  template:
+    metadata:
+      labels:
+        kubevirt.io/domain: {{ .name }}
+        os: {{ .os }}
+    spec:
+      domain:
+        cpu:
+          cores: {{ .cpu }}
+        memory:
+          guest: {{ .memory }}
+        {{- if eq .os "windows" }}
+        clock:
+          utc: {}
+          timer:
+            hpet: {present: false}
+            pit: {tickPolicy: delay}
+            rtc: {tickPolicy: catchup}
+            hyperv: {}
+        features:
+          acpi: {}
+          apic: {}
+          smm: {enabled: true}   # required for EFI Secure Boot
+          hyperv:
+            relaxed: {}
+            vapic: {}
+            spinlocks: {spinlocks: 8191}
+        firmware:
+          bootloader:
+            efi: {secureBoot: true}
+        {{- end }}
+        devices:
+          disks:
+            - name: root
+              bootOrder: 1
+              disk: {bus: virtio}   # golden images must include VirtIO drivers (Windows) and qemu-guest-agent
+            {{- if eq .os "linux" }}
+            - name: cloudinit
+              disk: {bus: virtio}
+            {{- end }}
+          interfaces:
+            - name: default
+              masquerade: {}
+      networks:
+        - name: default
+          pod: {}
+      {{- if eq .os "linux" }}
+      accessCredentials:
+        - sshPublicKey:
+            source:
+              secret:
+                secretName: {{ $.Values.sshPublicKeySecret }}
+            propagationMethod:
+              noCloud: {}
+      {{- end }}
+      volumes:
+        - name: root
+          dataVolume:
+            name: {{ .name }}-root
+        {{- if eq .os "linux" }}
+        - name: cloudinit
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              hostname: {{ .name }}
+              users:
+                - name: aap
+                  sudo: ALL=(ALL) NOPASSWD:ALL
+                  lock_passwd: true
+        {{- end }}
+{{- end }}

@@ -1,0 +1,47 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: quay-scan-check
+  labels: {pipeline.stage: container-lane}
+spec:
+  description: Waits for Quay's Clair scan of the pushed digest and fails on vulnerabilities at or above FAIL_ON.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: IMAGE_URL, type: string, description: "quay.example.com/org/repo"}
+    - {name: IMAGE_DIGEST, type: string}
+    - {name: FAIL_ON, type: string, default: "Critical", description: "Critical | High | Medium"}
+    - {name: QUAY_TOKEN_SECRET, type: string, default: "quay-api-token"}
+  workspaces:
+    - name: source
+  steps:
+    - name: check
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: QUAY_TOKEN
+          valueFrom: {secretKeyRef: {name: $(params.QUAY_TOKEN_SECRET), key: token}}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        mkdir -p .reports
+        HOST="${IMAGE_URL%%/*}"; REPO="${IMAGE_URL#*/}"
+        URL="https://${HOST}/api/v1/repository/${REPO}/manifest/$(params.IMAGE_DIGEST)/security?vulnerabilities=true"
+        for i in $(seq 1 60); do
+          curl -fsS -H "Authorization: Bearer ${QUAY_TOKEN}" "$URL" > .reports/clair.json
+          status=$(jq -r '.status' .reports/clair.json)
+          [ "$status" = "scanned" ] && break
+          echo "Clair status: $status (attempt $i)"; sleep 10
+        done
+        [ "$(jq -r '.status' .reports/clair.json)" = "scanned" ] || { echo "Scan not finished"; exit 1; }
+        case "$(params.FAIL_ON)" in
+          Critical) LEVELS='["Critical"]';;
+          High)     LEVELS='["Critical","High"]';;
+          *)        LEVELS='["Critical","High","Medium"]';;
+        esac
+        COUNT=$(jq --argjson l "$LEVELS" '[.data.Layer.Features[]?.Vulnerabilities[]? | select(.Severity as $s | $l | index($s))] | length' .reports/clair.json)
+        jq '[.data.Layer.Features[]?.Vulnerabilities[]?.Severity] | group_by(.) | map({(.[0]): length}) | add // {}' .reports/clair.json
+        if [ "$COUNT" -gt 0 ]; then echo "BLOCKED: $COUNT vulnerabilities at or above $(params.FAIL_ON)"; exit 1; fi
+        echo "Clair scan passed"
+  stepTemplate:
+    env:
+      - {name: IMAGE_URL, value: $(params.IMAGE_URL)}

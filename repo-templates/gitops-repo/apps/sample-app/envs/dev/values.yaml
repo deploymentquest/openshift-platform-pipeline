@@ -1,0 +1,5 @@
+# app-ci writes .image.repository and .image.digest here on every merge to main (auto-merge).
+replicas: 1
+image:
+  repository: quay.example.com/YOUR_ORG/sample-app
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

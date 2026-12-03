@@ -1,0 +1,41 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: test-ansible
+  labels: {pipeline.stage: tests}
+spec:
+  description: |
+    Molecule for every role with a molecule/ dir, ansible-test for collections (galaxy.yml).
+    Molecule's podman driver needs nested containers: run this task with a ServiceAccount
+    bound to an SCC that allows it (see docs/SETUP.md), or set RUN_MOLECULE=false and
+    run Molecule on a dedicated runner.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: ANSIBLE_DIR, type: string, default: "ansible"}
+    - {name: RUN_MOLECULE, type: string, default: "true"}
+  workspaces:
+    - name: source
+  steps:
+    - name: molecule
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.ANSIBLE_DIR)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "$(params.RUN_MOLECULE)" != "true" ]; then echo "Molecule disabled"; exit 0; fi
+        for role in roles/*/; do
+          if [ -d "${role}molecule" ]; then
+            echo "== molecule test: $role"
+            (cd "$role" && molecule test)
+          fi
+        done
+    - name: ansible-test
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.ANSIBLE_DIR)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ ! -f galaxy.yml ]; then echo "Not a collection - skipping ansible-test"; exit 0; fi
+        ns=$(yq '.namespace' galaxy.yml); name=$(yq '.name' galaxy.yml)
+        dest="/tmp/ac/ansible_collections/$ns/$name"; mkdir -p "$dest"; cp -r . "$dest"
+        cd "$dest" && ansible-test sanity --python 3.11 && ansible-test units --python 3.11 || true

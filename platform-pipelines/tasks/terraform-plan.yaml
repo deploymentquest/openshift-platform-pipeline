@@ -1,0 +1,68 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: terraform-plan
+  labels: {pipeline.stage: infrastructure-lane}
+spec:
+  description: |
+    INFRASTRUCTURE LANE: plan + policy. Saves tfplan (applied later exactly as approved),
+    evaluates the plan JSON with /policy/terraform.rego, and comments a summary on the PR.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: TF_DIR, type: string, default: "terraform"}
+    - {name: ENVIRONMENT, type: string, default: "dev"}
+    - {name: AWS_SECRET, type: string, default: "aws-terraform", description: "Prefer STS/IRSA in production"}
+    - {name: PR_NUMBER, type: string, default: ""}
+    - {name: REPO, type: string, default: ""}
+    - {name: GITHUB_TOKEN_SECRET, type: string, default: "gitops-github-token"}
+  results:
+    - {name: HAS_CHANGES, description: "true if the plan changes anything"}
+  workspaces:
+    - name: source
+  stepTemplate:
+    workingDir: $(workspaces.source.path)/$(params.TF_DIR)
+    env:
+      - {name: TF_IN_AUTOMATION, value: "true"}
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom: {secretKeyRef: {name: $(params.AWS_SECRET), key: AWS_ACCESS_KEY_ID}}
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom: {secretKeyRef: {name: $(params.AWS_SECRET), key: AWS_SECRET_ACCESS_KEY}}
+  steps:
+    - name: plan
+      image: $(params.CI_IMAGE)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        terraform init -input=false -backend-config="envs/$(params.ENVIRONMENT).backend.hcl"
+        set +e
+        terraform plan -input=false -lock-timeout=5m -detailed-exitcode \
+          -var-file="envs/$(params.ENVIRONMENT).tfvars" -out=tfplan
+        rc=$?; set -e
+        [ $rc -eq 1 ] && exit 1
+        [ $rc -eq 2 ] && echo -n true > $(results.HAS_CHANGES.path) || echo -n false > $(results.HAS_CHANGES.path)
+        terraform show -json tfplan > tfplan.json
+        terraform show -no-color tfplan > tfplan.txt
+    - name: policy
+      image: $(params.CI_IMAGE)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        extra=""; [ -d ../policy ] && extra="--policy ../policy"
+        conftest test --policy /policy $extra --namespace terraform tfplan.json
+    - name: comment-on-pr
+      image: $(params.CI_IMAGE)
+      env:
+        - name: GH_TOKEN
+          valueFrom: {secretKeyRef: {name: $(params.GITHUB_TOKEN_SECRET), key: token}}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        [ -z "$(params.PR_NUMBER)" ] && { echo "Not a PR - no comment"; exit 0; }
+        SUMMARY=$(jq -r '[.resource_changes[]? | select(.change.actions != ["no-op"]) |
+                    "\(.change.actions | join("/")) \(.address)"] | .[]' tfplan.json | head -50)
+        {
+          echo "### Terraform plan ($(params.ENVIRONMENT)) ✅ policy passed"
+          echo '```'; echo "${SUMMARY:-No changes}"; echo '```'
+          echo "<details><summary>Full plan</summary>"; echo; echo '```'; tail -c 60000 tfplan.txt; echo '```'; echo "</details>"
+        } > /tmp/comment.md
+        gh pr comment "$(params.PR_NUMBER)" --repo "$(params.REPO)" --body-file /tmp/comment.md

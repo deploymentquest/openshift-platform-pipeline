@@ -1,0 +1,56 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vm-image-build
+  labels: {pipeline.stage: vm-image-lane}
+spec:
+  description: |
+    VM / OS IMAGE LANE (Linux). Customizes a base qcow2 (guest agent, cloud-init, hardening),
+    packages it as a KubeVirt containerDisk, pushes to Quay as the approved boot source, and
+    emits IMAGE_URL / IMAGE_DIGEST so Tekton Chains signs it.
+    Windows golden images: see repo-templates/vm-image-repo/images/windows/README.md.
+  params:
+    - {name: LIBGUESTFS_IMAGE, type: string, default: "quay.io/kubevirt/libguestfs-tools:latest"}
+    - {name: BUILDAH_IMAGE, type: string, default: "registry.redhat.io/rhel9/buildah:latest"}
+    - {name: BASE_IMAGE_URL, type: string, description: "Internal mirror URL of the vendor qcow2 (e.g. RHEL 9 KVM guest image)"}
+    - {name: CUSTOMIZE_SCRIPT, type: string, default: "images/rhel9/customize.sh"}
+    - {name: IMAGE, type: string, description: "quay.example.com/org/golden-rhel9"}
+    - {name: TAG, type: string}
+  results:
+    - {name: IMAGE_URL}
+    - {name: IMAGE_DIGEST}
+  workspaces:
+    - name: source
+    - name: dockerconfig
+  steps:
+    - name: customize
+      image: $(params.LIBGUESTFS_IMAGE)
+      workingDir: $(workspaces.source.path)
+      env:
+        - {name: LIBGUESTFS_BACKEND, value: direct}
+      computeResources:
+        requests: {memory: 2Gi, cpu: "1"}
+        limits: {memory: 4Gi}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        mkdir -p .vmbuild
+        curl -fsSL -o .vmbuild/base.qcow2 "$(params.BASE_IMAGE_URL)"
+        virt-customize -a .vmbuild/base.qcow2 --run "$(params.CUSTOMIZE_SCRIPT)" --selinux-relabel
+        virt-sparsify --in-place .vmbuild/base.qcow2
+        qemu-img convert -c -O qcow2 .vmbuild/base.qcow2 .vmbuild/disk.qcow2
+    - name: containerdisk
+      image: $(params.BUILDAH_IMAGE)
+      workingDir: $(workspaces.source.path)/.vmbuild
+      securityContext:
+        capabilities: {add: ["SETFCAP"]}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        printf 'FROM scratch\nADD --chown=107:107 disk.qcow2 /disk/\n' > Containerfile
+        buildah --storage-driver=vfs bud -f Containerfile -t "$(params.IMAGE):$(params.TAG)" .
+        buildah --storage-driver=vfs push --authfile $(workspaces.dockerconfig.path)/.dockerconfigjson \
+          --digestfile /tmp/digest "$(params.IMAGE):$(params.TAG)" "docker://$(params.IMAGE):$(params.TAG)"
+        echo -n "$(params.IMAGE)" > $(results.IMAGE_URL.path)
+        tr -d '\n' < /tmp/digest > $(results.IMAGE_DIGEST.path)
+        echo "Golden image: $(params.IMAGE)@$(cat /tmp/digest)"

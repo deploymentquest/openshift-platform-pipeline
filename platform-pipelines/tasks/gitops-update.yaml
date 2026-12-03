@@ -1,0 +1,48 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: gitops-update
+  labels: {pipeline.stage: gitops}
+spec:
+  description: |
+    Writes the RELEASE ARTIFACT (image digest) or VM boot-source digest into the GitHub GitOps
+    repo = desired state. Argo CD (the deployment authority) then syncs OpenShift.
+    The pipeline never runs `oc apply` against application namespaces.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: GITOPS_REPO, type: string, description: "YOUR_ORG/gitops"}
+    - {name: GITOPS_BRANCH, type: string, default: "main"}
+    - {name: FILE, type: string, description: "e.g. apps/sample-app/envs/dev/values.yaml"}
+    - {name: YQ_PATH, type: string, default: ".image", description: "yq path of the object holding repository + digest"}
+    - {name: IMAGE_URL, type: string}
+    - {name: IMAGE_DIGEST, type: string}
+    - {name: SOURCE_REVISION, type: string}
+    - {name: AUTO_MERGE, type: string, default: "false", description: "true = push straight to branch (dev); false = open a PR (prod)"}
+    - {name: GITHUB_TOKEN_SECRET, type: string, default: "gitops-github-token"}
+  steps:
+    - name: update
+      image: $(params.CI_IMAGE)
+      env:
+        - name: GH_TOKEN
+          valueFrom: {secretKeyRef: {name: $(params.GITHUB_TOKEN_SECRET), key: token}}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        git config --global user.name  "platform-pipeline"
+        git config --global user.email "platform-pipeline@users.noreply.github.com"
+        git clone --depth 1 -b "$(params.GITOPS_BRANCH)" "https://x-access-token:${GH_TOKEN}@github.com/$(params.GITOPS_REPO).git" /tmp/gitops
+        cd /tmp/gitops
+        export IMG="$(params.IMAGE_URL)" DIG="$(params.IMAGE_DIGEST)"
+        yq -i "$(params.YQ_PATH).repository = strenv(IMG) | $(params.YQ_PATH).digest = strenv(DIG)" "$(params.FILE)"
+        if git diff --quiet; then echo "Already at this digest"; exit 0; fi
+        SHORT=$(echo "$(params.SOURCE_REVISION)" | cut -c1-8)
+        MSG="deploy: $(basename "$(params.IMAGE_URL)")@${DIG:7:12} from ${SHORT}"
+        if [ "$(params.AUTO_MERGE)" = "true" ]; then
+          git commit -am "$MSG" && git push origin "$(params.GITOPS_BRANCH)"
+        else
+          BR="release/$(basename "$(params.IMAGE_URL)")-${SHORT}"
+          git switch -c "$BR" && git commit -am "$MSG" && git push -u origin "$BR"
+          gh pr create --repo "$(params.GITOPS_REPO)" --base "$(params.GITOPS_BRANCH)" --head "$BR" \
+            --title "$MSG" \
+            --body "Automated promotion. Scanned (Clair), SBOM attached, signed by Tekton Chains. Source: $(params.SOURCE_REVISION)"
+        fi

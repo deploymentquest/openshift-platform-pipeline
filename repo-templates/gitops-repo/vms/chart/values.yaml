@@ -1,0 +1,6 @@
+owner: ""
+storageClass: ""
+sshPublicKeySecret: aap-ssh-pubkey   # Secret with key "key": AAP's SSH public key for Linux guests
+bootSources: {}
+vms: []
+aap: {}

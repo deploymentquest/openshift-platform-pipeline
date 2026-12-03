@@ -1,0 +1,24 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: validate-python
+  labels: {pipeline.stage: validation}
+spec:
+  description: pylint on all Python files (skips if none).
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: FAIL_UNDER, type: string, default: "8.0", description: "Minimum pylint score"}
+  workspaces:
+    - name: source
+  steps:
+    - name: pylint
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        mkdir -p .reports
+        mapfile -t files < <(git ls-files '*.py')
+        if [ ${#files[@]} -eq 0 ]; then echo "No Python files - skipping"; exit 0; fi
+        [ -f requirements.txt ] && pip install -q -r requirements.txt
+        pylint --fail-under="$(params.FAIL_UNDER)" "${files[@]}"

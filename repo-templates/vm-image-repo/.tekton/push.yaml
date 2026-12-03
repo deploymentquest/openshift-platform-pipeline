@@ -1,0 +1,38 @@
+# Pipelines as Code: VM / OS image lane (push).
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: vm-images-push
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[push]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/on-path-change: "[images/**, .tekton/**]"
+spec:
+  pipelineRef:
+    resolver: cluster
+    params:
+      - {name: kind, value: pipeline}
+      - {name: name, value: vm-image}
+      - {name: namespace, value: platform-ci}
+  params:
+    - {name: repo-url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: event-type, value: "{{ event_type }}"}
+    - {name: base-image-url, value: https://mirror.example.com/rhel/rhel-9-kvm-guest.qcow2}
+    - {name: image, value: quay.example.com/YOUR_ORG/golden-rhel9}
+    - {name: customize-script, value: images/rhel9/customize.sh}
+    - {name: gitops-repo, value: YOUR_ORG/gitops}
+    - {name: gitops-file, value: vms/boot-sources.yaml}
+    - {name: gitops-yq-path, value: .bootSources.rhel9}
+  taskRunTemplate:
+    serviceAccountName: pipeline
+  workspaces:
+    - name: source
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 30Gi}}
+    - name: git-auth
+      secret: {secretName: "{{ git_auth_secret }}"}
+    - name: dockerconfig
+      secret: {secretName: quay-push}

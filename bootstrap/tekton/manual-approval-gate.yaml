@@ -1,0 +1,8 @@
+# Manual Approval Gate for OpenShift Pipelines — gives the Terraform lane its human "approval" step.
+# Check the OpenShift Pipelines docs for your version; this CR enables the ApprovalTask custom task.
+apiVersion: operator.tekton.dev/v1alpha1
+kind: ManualApprovalGate
+metadata:
+  name: manual-approval-gate
+spec:
+  targetNamespace: openshift-pipelines

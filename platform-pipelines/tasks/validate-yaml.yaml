@@ -1,0 +1,38 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: validate-yaml
+  labels: {pipeline.stage: validation}
+spec:
+  description: yamllint everywhere, JSON/YAML schema checks for Kubernetes manifests (kubeconform) and custom schemas (check-jsonschema).
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: MANIFEST_DIRS, type: string, default: "", description: "Space-separated dirs of plain Kubernetes YAML to schema-check (optional)"}
+  workspaces:
+    - name: source
+  steps:
+    - name: yamllint
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        yamllint -s . || { echo "yamllint failed"; exit 1; }
+    - name: schemas
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ -n "$(params.MANIFEST_DIRS)" ]; then
+          # -ignore-missing-schemas: CRDs (Argo CD, KubeVirt, Tekton) have no upstream schema by default
+          kubeconform -strict -summary -ignore-missing-schemas $(params.MANIFEST_DIRS)
+        fi
+        # Repo-defined schemas: schemas/<name>.schema.json validates files listed in schemas/<name>.files
+        if [ -d schemas ]; then
+          for s in schemas/*.schema.json; do
+            list="${s%.schema.json}.files"
+            [ -f "$list" ] && check-jsonschema --schemafile "$s" $(cat "$list")
+          done
+        fi
+        echo "Schema checks passed"

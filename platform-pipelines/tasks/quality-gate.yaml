@@ -1,0 +1,35 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: quality-gate
+  labels: {pipeline.stage: gate}
+spec:
+  description: |
+    QUALITY / POLICY GATE. Runs only after Validation, Tests and Source Security all finished.
+    Merges every .reports/*.summary.json and evaluates it with /policy/gate.rego.
+    Any `deny` blocks the change from entering a build lane.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+  results:
+    - name: SUMMARY
+      description: One-line gate result
+  workspaces:
+    - name: source
+  steps:
+    - name: evaluate
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        shopt -s nullglob
+        files=(.reports/*.summary.json)
+        if [ ${#files[@]} -eq 0 ]; then echo '{"reports":[]}' > .reports/gate-input.json
+        else jq -s '{reports: .}' "${files[@]}" > .reports/gate-input.json; fi
+        cat .reports/gate-input.json
+        extra=""; [ -d policy/gate ] && extra="--policy policy/gate"
+        if conftest test --policy /policy $extra --namespace gate .reports/gate-input.json; then
+          echo -n "PASSED" > $(results.SUMMARY.path)
+        else
+          echo -n "BLOCKED" > $(results.SUMMARY.path); exit 1
+        fi

@@ -1,0 +1,26 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: test-python
+  labels: {pipeline.stage: tests}
+spec:
+  description: pytest (unit / API / integration markers) with coverage.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: PYTEST_ARGS, type: string, default: "-m 'not e2e'"}
+    - {name: MIN_COVERAGE, type: string, default: "70"}
+  workspaces:
+    - name: source
+  steps:
+    - name: pytest
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ ! -d tests ]; then echo "No tests/ dir - skipping"; exit 0; fi
+        [ -f requirements.txt ] && pip install -q -r requirements.txt
+        [ -f requirements-dev.txt ] && pip install -q -r requirements-dev.txt
+        mkdir -p .reports
+        eval pytest $(params.PYTEST_ARGS) --junitxml=.reports/junit.xml \
+          --cov=. --cov-report=term --cov-fail-under="$(params.MIN_COVERAGE)"

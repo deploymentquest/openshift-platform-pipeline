@@ -1,0 +1,12 @@
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read SSH baseline file
+      ansible.builtin.slurp:
+        src: /etc/ssh/sshd_config.d/50-baseline.conf
+      register: baseline
+
+    - name: Assert root login disabled
+      ansible.builtin.assert:
+        that: "'PermitRootLogin no' in (baseline.content | b64decode)"

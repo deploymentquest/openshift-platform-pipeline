@@ -1,0 +1,9 @@
+# APPROVED BOOT SOURCES: golden images in Quay, written by the vm-image pipeline (via PR).
+# New VMs boot from these digests. Existing VMs keep their disks; rebuild a VM to adopt a new image.
+bootSources:
+  rhel9:
+    repository: quay.example.com/YOUR_ORG/golden-rhel9
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  windows2022:
+    repository: quay.example.com/YOUR_ORG/golden-windows2022
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

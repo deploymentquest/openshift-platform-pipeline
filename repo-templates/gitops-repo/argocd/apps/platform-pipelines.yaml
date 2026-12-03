@@ -1,0 +1,22 @@
+# Shared Tekton Tasks + Pipelines are themselves deployed by GitOps into platform-ci.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-pipelines
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/YOUR_ORG/openshift-platform-pipeline.git
+    targetRevision: main
+    path: platform-pipelines
+    directory:
+      recurse: true
+      exclude: "{policy/**}"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-ci
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

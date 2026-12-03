@@ -1,0 +1,39 @@
+# Pipelines as Code: runs the shared app-ci pipeline on every pull_request to main.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: sample-app-pull-request
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  pipelineRef:
+    resolver: cluster
+    params:
+      - {name: kind, value: pipeline}
+      - {name: name, value: app-ci}
+      - {name: namespace, value: platform-ci}
+  params:
+    - {name: repo-url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: event-type, value: "{{ event_type }}"}
+    - {name: image, value: quay.example.com/YOUR_ORG/sample-app}
+    - {name: build-strategy, value: source-to-image}   # DEFAULT. Use "buildah" + a Containerfile when needed
+    - {name: builder-image, value: registry.access.redhat.com/ubi9/python-311:latest}
+    - {name: gitops-repo, value: YOUR_ORG/gitops}
+    - {name: gitops-values-file, value: apps/sample-app/envs/dev/values.yaml}
+    - {name: auto-merge, value: "true"}                # dev auto-deploys; prod is promoted by PR
+    - {name: manifest-dirs, value: ""}
+  taskRunTemplate:
+    serviceAccountName: pipeline
+  workspaces:
+    - name: source
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 1Gi}}
+    - name: git-auth
+      secret: {secretName: "{{ git_auth_secret }}"}
+    - name: dockerconfig
+      secret: {secretName: quay-push}

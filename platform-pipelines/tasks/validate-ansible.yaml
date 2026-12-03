@@ -1,0 +1,25 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: validate-ansible
+  labels: {pipeline.stage: validation}
+spec:
+  description: ansible-lint + ansible-playbook --syntax-check on every playbook.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: ANSIBLE_DIR, type: string, default: "ansible"}
+  workspaces:
+    - name: source
+  steps:
+    - name: lint-and-syntax
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.ANSIBLE_DIR)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        [ -f requirements.yml ] && ansible-galaxy collection install -r requirements.yml
+        echo "== ansible-lint"; ansible-lint
+        echo "== syntax check"
+        for pb in playbooks/*.yml; do
+          ansible-playbook -i inventory/ "$pb" --syntax-check
+        done

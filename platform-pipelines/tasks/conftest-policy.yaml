@@ -1,0 +1,25 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: conftest-policy
+  labels: {pipeline.stage: validation}
+spec:
+  description: Test Kubernetes / OpenShift manifests against platform Rego policies (baked into ci-tools at /policy).
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: PATHS, type: string, default: "deploy", description: "Space-separated files/dirs to test"}
+    - {name: NAMESPACE, type: string, default: "kubernetes"}
+  workspaces:
+    - name: source
+  steps:
+    - name: conftest
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        existing=""; for p in $(params.PATHS); do [ -e "$p" ] && existing="$existing $p"; done
+        if [ -z "$existing" ]; then echo "Nothing to test"; exit 0; fi
+        # Repo-local policies in ./policy are added on top of the platform ones
+        extra=""; [ -d policy ] && extra="--policy policy"
+        conftest test --policy /policy $extra --namespace "$(params.NAMESPACE)" $existing

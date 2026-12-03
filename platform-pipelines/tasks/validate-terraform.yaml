@@ -1,0 +1,24 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: validate-terraform
+  labels: {pipeline.stage: validation}
+spec:
+  description: terraform fmt -check, terraform validate, tflint.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: TF_DIR, type: string, default: "terraform"}
+  workspaces:
+    - name: source
+  steps:
+    - name: fmt-validate-tflint
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.TF_DIR)
+      env:
+        - {name: TF_IN_AUTOMATION, value: "true"}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "== terraform fmt";      terraform fmt -check -recursive -diff
+        echo "== terraform validate"; terraform init -backend=false -input=false >/dev/null && terraform validate
+        echo "== tflint";             tflint --init && tflint --recursive --format compact

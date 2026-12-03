@@ -1,0 +1,21 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: test-terraform
+  labels: {pipeline.stage: tests}
+spec:
+  description: terraform test (*.tftest.hcl). Uses mock providers, so no cloud credentials are needed.
+  params:
+    - {name: CI_IMAGE, type: string, default: "quay.example.com/YOUR_ORG/ci-tools:1.0"}
+    - {name: TF_DIR, type: string, default: "terraform"}
+  workspaces:
+    - name: source
+  steps:
+    - name: terraform-test
+      image: $(params.CI_IMAGE)
+      workingDir: $(workspaces.source.path)/$(params.TF_DIR)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        terraform init -backend=false -input=false >/dev/null
+        terraform test

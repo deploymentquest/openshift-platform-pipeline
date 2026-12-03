@@ -1,0 +1,10 @@
+extends: default
+rules:
+  line-length: {max: 160, level: warning}
+  document-start: disable
+  truthy: {check-keys: false}
+  comments: {min-spaces-from-content: 1}
+  indentation: {spaces: 2, indent-sequences: consistent}
+ignore: |
+  repo-templates/gitops-repo/apps/sample-app/chart/templates/
+  repo-templates/gitops-repo/vms/chart/templates/

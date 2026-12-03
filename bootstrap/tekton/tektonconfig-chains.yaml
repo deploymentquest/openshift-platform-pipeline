@@ -1,0 +1,19 @@
+# Tekton Chains: sign images + generate in-toto/SLSA provenance for every TaskRun
+# that emits IMAGE_URL / IMAGE_DIGEST results (our build tasks do).
+# Merge into the existing TektonConfig:  oc patch tektonconfig config --type=merge --patch-file=...
+apiVersion: operator.tekton.dev/v1alpha1
+kind: TektonConfig
+metadata:
+  name: config
+spec:
+  chain:
+    artifacts.taskrun.format: in-toto
+    artifacts.taskrun.storage: oci
+    artifacts.oci.storage: oci
+    artifacts.pipelinerun.format: in-toto
+    artifacts.pipelinerun.storage: oci
+    transparency.enabled: "false"   # set "true" + transparency.url if you run Rekor
+---
+# Signing key used by Chains. Create it ONCE, never commit the private key:
+#   cosign generate-key-pair k8s://openshift-pipelines/signing-secrets
+# (This creates Secret openshift-pipelines/signing-secrets with cosign.key/cosign.pub/cosign.password)

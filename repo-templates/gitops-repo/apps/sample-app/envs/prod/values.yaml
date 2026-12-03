@@ -1,0 +1,8 @@
+# Promote to prod by PR: copy the digest that is proven in dev.
+replicas: 3
+image:
+  repository: quay.example.com/YOUR_ORG/sample-app
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+resources:
+  requests: {cpu: 200m, memory: 256Mi}
+  limits: {memory: 512Mi}

@@ -1,0 +1,68 @@
+{{- if .Values.aap.jobTemplateId }}
+# VM ready -> ANSIBLE AUTOMATION PLATFORM.
+# After every sync, wait for each VM to be Ready with its guest agent connected, then launch
+# the AAP job template (guest OS configuration + compliance checks) limited to these VMs.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vm-ready-hook
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vm-ready-hook
+rules:
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachineinstances", "virtualmachines"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vm-ready-hook
+subjects:
+  - kind: ServiceAccount
+    name: vm-ready-hook
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vm-ready-hook
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vm-ready-aap-configure
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      serviceAccountName: vm-ready-hook
+      restartPolicy: Never
+      containers:
+        - name: wait-and-launch
+          image: registry.redhat.io/openshift4/ose-cli:latest
+          env:
+            - name: AAP_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.aap.tokenSecret }}, key: token}
+            - name: VMS
+              value: "{{ range $i, $vm := .Values.vms }}{{ if $i }},{{ end }}{{ $vm.name }}{{ end }}"
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              for vm in ${VMS//,/ }; do
+                echo "Waiting for $vm ..."
+                oc wait vmi/$vm --for=condition=Ready --timeout=30m
+                oc wait vmi/$vm --for=condition=AgentConnected --timeout=15m
+              done
+              echo "All VMs ready. Launching AAP configuration for: $VMS"
+              curl -fsS -X POST \
+                -H "Authorization: Bearer ${AAP_TOKEN}" -H "Content-Type: application/json" \
+                -d "{\"limit\": \"${VMS}\", \"extra_vars\": {\"source\": \"argocd-postsync\"}}" \
+                "{{ .Values.aap.url }}{{ .Values.aap.apiPrefix }}/job_templates/{{ .Values.aap.jobTemplateId }}/launch/"
+{{- end }}

@@ -1,0 +1,25 @@
+# Pipelines as Code: one Repository CR per GitHub repo. Install the PaC GitHub App first:
+#   tkn pac bootstrap github      (creates the GitHub App + webhook secret)
+apiVersion: pipelinesascode.tekton.dev/v1alpha1
+kind: Repository
+metadata:
+  name: sample-app
+  namespace: team-a-ci
+spec:
+  url: https://github.com/YOUR_ORG/sample-app
+---
+apiVersion: pipelinesascode.tekton.dev/v1alpha1
+kind: Repository
+metadata:
+  name: platform-infra
+  namespace: team-a-ci
+spec:
+  url: https://github.com/YOUR_ORG/platform-infra
+---
+apiVersion: pipelinesascode.tekton.dev/v1alpha1
+kind: Repository
+metadata:
+  name: vm-images
+  namespace: team-a-ci
+spec:
+  url: https://github.com/YOUR_ORG/vm-images

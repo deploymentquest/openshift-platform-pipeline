@@ -1,0 +1,21 @@
+# VM DESIRED STATE for dev. Add a VM = add an entry + PR. Argo CD creates it,
+# then the PostSync hook asks AAP to configure the guest OS and run compliance checks.
+owner: platform-team
+aap:
+  url: https://aap.example.com
+  apiPrefix: /api/controller/v2
+  jobTemplateId: "42"
+  tokenSecret: aap-token
+vms:
+  - name: app-db-01
+    os: linux
+    bootSource: rhel9
+    cpu: 2
+    memory: 4Gi
+    diskSize: 40Gi
+  - name: win-app-01
+    os: windows
+    bootSource: windows2022
+    cpu: 4
+    memory: 8Gi
+    diskSize: 80Gi

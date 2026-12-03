@@ -1,0 +1,39 @@
+# Configuration / compliance checks: fail loudly if a guest drifts from the baseline.
+- name: Linux compliance checks
+  hosts: linux:os_linux
+  gather_facts: true
+  tasks:
+    - name: Read sshd effective config
+      ansible.builtin.command: sshd -T
+      register: sshd_cfg
+      changed_when: false
+
+    - name: Assert SSH hardening
+      ansible.builtin.assert:
+        that:
+          - "'permitrootlogin no' in sshd_cfg.stdout"
+          - "'passwordauthentication no' in sshd_cfg.stdout"
+        fail_msg: SSH baseline violated
+
+    - name: Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert required services are running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['chronyd.service'].state == 'running'
+          - ansible_facts.services['firewalld.service'].state == 'running'
+
+- name: Windows compliance checks
+  hosts: windows:os_windows
+  gather_facts: false
+  tasks:
+    - name: Check firewall profiles
+      ansible.windows.win_shell: (Get-NetFirewallProfile | Where-Object Enabled -eq $false).Count
+      register: fw_off
+      changed_when: false
+
+    - name: Assert all firewall profiles enabled
+      ansible.builtin.assert:
+        that: fw_off.stdout | trim | int == 0
+        fail_msg: A Windows firewall profile is disabled
